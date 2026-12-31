@@ -66,3 +66,14 @@ The existing Netlify URL is a static-site host. This project uses Express and SQ
 - Browser JavaScript extracted from `public/index.html` passed `node --check`.
 - Project file and manifest JSON checks passed.
 - A full live integration run could not be completed in this workspace: dependency installation timed out, and no production database, Razorpay account keys, OpenAI key or dedicated Judge0 service was available. Treat payments, AI chat and external compiler execution as requiring provider configuration and end-to-end testing before public launch.
+
+
+## Learner profile and registration update
+
+New registrations collect full name, email, password, gender (including “Prefer not to say”), city, date of birth and mobile number. Education level, institution and learning goal are optional. Existing databases are upgraded automatically with additive SQLite columns; existing accounts are retained and can complete/update their profile from My profile. Email is shown as read-only in the profile editor. Personal details are not rendered in public community views.
+
+The mobile number is collected as profile information only; SMS/OTP verification is not implemented. Email verification and password reset are also not implemented in this release.
+
+## Registration and profile update
+
+The account form collects full name, email, gender, city, date of birth and mobile number. Education level, institution and learning goal are optional. Registration includes a confirm-password check in the browser. Logged-in learners can edit their profile from **My profile**; email remains read-only. The registration dialog is scrollable on smaller screens so the full form and submit button remain reachable. Existing SQLite databases receive additive user-column migrations on startup.

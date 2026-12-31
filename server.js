@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS users (
  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
  password_hash TEXT NOT NULL,
  role TEXT NOT NULL DEFAULT 'student' CHECK(role IN ('student','teacher','admin')),
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ gender TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', dob TEXT NOT NULL DEFAULT '', mobile TEXT NOT NULL DEFAULT '', education TEXT NOT NULL DEFAULT '', institution TEXT NOT NULL DEFAULT '', learning_goal TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS courses (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -107,6 +108,10 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 `);
 // Safe additive migration for databases created by earlier Coding Gyan builds.
+const existingUserColumns = new Set(db.prepare("PRAGMA table_info(users)").all().map(x=>x.name));
+for (const [column, definition] of [["gender","TEXT NOT NULL DEFAULT ''"],["city","TEXT NOT NULL DEFAULT ''"],["dob","TEXT NOT NULL DEFAULT ''"],["mobile","TEXT NOT NULL DEFAULT ''"],["education","TEXT NOT NULL DEFAULT ''"],["institution","TEXT NOT NULL DEFAULT ''"],["learning_goal","TEXT NOT NULL DEFAULT ''"]]) {
+ if (!existingUserColumns.has(column)) db.exec(`ALTER TABLE users ADD COLUMN ${column} ${definition}`);
+}
 const certColumns = db.prepare("PRAGMA table_info(certificates)").all().map(x=>x.name);
 if (!certColumns.includes("status")) db.exec("ALTER TABLE certificates ADD COLUMN status TEXT NOT NULL DEFAULT 'valid'");
 
@@ -145,19 +150,31 @@ function auth(req,res,next) {
  try { req.user = jwt.verify(token, JWT_SECRET); next(); }
  catch { res.clearCookie("cg_session"); return res.status(401).json({error:"Session expired. Please log in again."}); }
 }
-function safeUser(row) { return { id:row.id, name:row.name, email:row.email, role:row.role, createdAt:row.created_at }; }
+function safeUser(row) { return { id:row.id, name:row.name, email:row.email, role:row.role, createdAt:row.created_at, gender:row.gender || "", city:row.city || "", dob:row.dob || "", mobile:row.mobile || "", education:row.education || "", institution:row.institution || "", learningGoal:row.learning_goal || "" }; }
 app.get("/api/health", (_req,res)=>res.json({ok:true,service:"Coding Gyan API"}));
 app.post("/api/auth/register", authLimiter, async (req,res)=>{
  const name = String(req.body?.name || "").trim();
  const email = String(req.body?.email || "").trim().toLowerCase();
  const password = String(req.body?.password || "");
+ const gender = String(req.body?.gender || "").trim();
+ const city = String(req.body?.city || "").trim();
+ const dob = String(req.body?.dob || "").trim();
+ const mobile = String(req.body?.mobile || "").replace(/[\s()-]/g, "");
+ const education = String(req.body?.education || "").trim();
+ const institution = String(req.body?.institution || "").trim();
+ const learningGoal = String(req.body?.learningGoal || "").trim();
  if (name.length < 2 || name.length > 70) return res.status(400).json({error:"Name must be 2–70 characters."});
  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190) return res.status(400).json({error:"Enter a valid email address."});
  if (password.length < 8 || password.length > 100) return res.status(400).json({error:"Password must be 8–100 characters."});
+ if (!gender || gender.length > 40) return res.status(400).json({error:"Please select your gender or prefer not to say."});
+ if (city.length < 2 || city.length > 100) return res.status(400).json({error:"Please enter your city."});
+ if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || Number.isNaN(Date.parse(dob)) || dob > new Date().toISOString().slice(0,10)) return res.status(400).json({error:"Please enter a valid date of birth."});
+ if (!/^\+?\d{10,15}$/.test(mobile)) return res.status(400).json({error:"Enter a valid mobile number with country code if needed."});
+ if (education.length > 100 || institution.length > 140 || learningGoal.length > 300) return res.status(400).json({error:"Please shorten the optional profile details."});
  try {
   const hash = await bcrypt.hash(password, 12);
   const role = process.env.ADMIN_EMAIL && email === process.env.ADMIN_EMAIL.trim().toLowerCase() ? "admin" : "student";
-  const result = db.prepare("INSERT INTO users(name,email,password_hash,role) VALUES(?,?,?,?)").run(name,email,hash,role);
+  const result = db.prepare("INSERT INTO users(name,email,password_hash,role,gender,city,dob,mobile,education,institution,learning_goal) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(name,email,hash,role,gender,city,dob,mobile,education,institution,learningGoal);
   const user = db.prepare("SELECT * FROM users WHERE id=?").get(result.lastInsertRowid);
   setSession(res,user); res.status(201).json({user:safeUser(user)});
  } catch(e) {
@@ -171,6 +188,17 @@ app.post("/api/auth/login", authLimiter, async (req,res)=>{
  const user = db.prepare("SELECT * FROM users WHERE email=?").get(email);
  if (!user || !(await bcrypt.compare(password,user.password_hash))) return res.status(401).json({error:"Email or password is incorrect."});
  setSession(res,user); res.json({user:safeUser(user)});
+});
+app.put("/api/me/profile", auth, (req,res)=>{
+ const name=String(req.body?.name || "").trim(), gender=String(req.body?.gender || "").trim(), city=String(req.body?.city || "").trim(), dob=String(req.body?.dob || "").trim(), mobile=String(req.body?.mobile || "").replace(/[\s()-]/g, ""), education=String(req.body?.education || "").trim(), institution=String(req.body?.institution || "").trim(), learningGoal=String(req.body?.learningGoal || "").trim();
+ if(name.length<2 || name.length>70) return res.status(400).json({error:"Name must be 2–70 characters."});
+ if(!gender || gender.length>40) return res.status(400).json({error:"Please select a gender option."});
+ if(city.length<2 || city.length>100) return res.status(400).json({error:"Please enter your city."});
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(dob) || Number.isNaN(Date.parse(dob)) || dob>new Date().toISOString().slice(0,10)) return res.status(400).json({error:"Please enter a valid date of birth."});
+ if(!/^\+?\d{10,15}$/.test(mobile)) return res.status(400).json({error:"Enter a valid mobile number."});
+ if(education.length>100 || institution.length>140 || learningGoal.length>300) return res.status(400).json({error:"Please shorten the optional details."});
+ db.prepare("UPDATE users SET name=?,gender=?,city=?,dob=?,mobile=?,education=?,institution=?,learning_goal=? WHERE id=?").run(name,gender,city,dob,mobile,education,institution,learningGoal,req.user.sub);
+ const user=db.prepare("SELECT * FROM users WHERE id=?").get(req.user.sub); res.json({user:safeUser(user)});
 });
 app.post("/api/auth/logout", (_req,res)=>{res.clearCookie("cg_session",{path:"/"});res.json({ok:true});});
 app.get("/api/auth/me", auth, (req,res)=>{
@@ -264,7 +292,13 @@ app.get("/api/certificates/eligible", auth, (req,res)=>{
  LEFT JOIN lessons l ON l.course_id=c.id
  LEFT JOIN lesson_completions lc ON lc.lesson_id=l.id AND lc.user_id=e.user_id
  WHERE e.user_id=? GROUP BY c.id ORDER BY c.title`).all(req.user.sub);
- res.json({items:items.map(x=>({...x,progress:x.total?Math.round(x.completed/x.total*100):0,certificateEligible:x.total>0&&x.completed===x.total}))});
+ // Repair any missed issuance: if every published lesson is already complete, issue once.
+ for (const item of items) {
+   if (item.total > 0 && Number(item.completed || 0) === Number(item.total)) {
+     issueCertificateIfComplete(req.user.sub, item.course_id);
+   }
+ }
+ res.json({items:items.map(x=>({...x,completed:Number(x.completed||0),progress:x.total?Math.round(Number(x.completed||0)/x.total*100):0,certificateEligible:x.total>0&&Number(x.completed||0)===Number(x.total),needsLessons:Number(x.total)===0}))});
 });
 app.post("/api/courses/:courseId/lessons/:lessonId/complete", auth, (req,res)=>{
  const courseId=Number(req.params.courseId), lessonId=Number(req.params.lessonId);
@@ -294,6 +328,11 @@ app.get("/certificate/:code", auth, (req,res)=>{
  const verifyUrl=`${process.env.PUBLIC_BASE_URL||`${req.protocol}://${req.get('host')}`}/verify/${encodeURIComponent(c.certificate_code)}`;
  res.type("html").send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding Gyan Certificate</title><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>*{box-sizing:border-box}body{margin:0;background:#eef1f8;color:#15234b;font-family:Georgia,serif}.toolbar{padding:16px;text-align:center;font-family:Arial}.toolbar button{background:#18275b;color:#fff;border:0;border-radius:9px;padding:12px 20px;font-weight:bold;cursor:pointer}.sheet{width:min(1100px,94vw);min-height:720px;margin:20px auto;background:#fff;border:12px solid #18275b;outline:3px solid #8e73ed;outline-offset:-23px;padding:62px 70px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;position:relative}.brand{font:800 18px Arial;letter-spacing:5px;color:#18275b}.tag{font:12px Arial;letter-spacing:3px;color:#7258d8;margin-top:8px}.rule{width:75%;height:2px;background:linear-gradient(90deg,transparent,#8e73ed,transparent);margin:28px}.eyebrow{font:13px Arial;letter-spacing:5px;color:#62708e}.heading{font-size:54px;letter-spacing:5px;margin:10px 0;color:#18275b}.sub{font:14px Arial;letter-spacing:4px;color:#7258d8}.student{font-size:42px;color:#18275b;border-bottom:1px solid #c7cce0;padding:0 30px 12px;min-width:55%}.copy{font:16px Arial;color:#53617b;line-height:1.7;max-width:700px;margin:20px auto}.course{font-size:28px;color:#5b49b7;font-weight:bold}.meta{font:12px Arial;color:#64718a;margin-top:20px}.bottom{display:flex;align-items:end;justify-content:space-between;width:100%;margin-top:48px;font:12px Arial;color:#53617b}.signature{border-top:1px solid #8c96ac;padding-top:8px;min-width:180px}.qr{display:flex;flex-direction:column;align-items:center;gap:6px}.qr small{font-size:9px}.code{font:11px monospace;color:#65718a;margin-top:20px}@media print{body{background:#fff}.toolbar{display:none}.sheet{width:100%;height:190mm;min-height:0;margin:0;border-width:10px;break-inside:avoid;box-shadow:none}@page{size:A4 landscape;margin:8mm}}@media(max-width:650px){.sheet{padding:40px 24px;min-height:600px}.heading{font-size:34px}.student{font-size:27px}.bottom{gap:14px;flex-wrap:wrap}.copy{font-size:13px}}</style></head><body><div class="toolbar"><button onclick="window.print()">Download / Save as PDF</button> <span style="font:12px Arial;color:#65718a">In print settings choose “Save as PDF”.</span></div><main class="sheet"><div class="brand">CODING GYAN</div><div class="tag">LEARN · CODE · BUILD · GROW</div><div class="rule"></div><div class="eyebrow">CERTIFICATE</div><div class="heading">OF COMPLETION</div><div class="sub">PROUDLY PRESENTED TO</div><div class="student">${escHtml(c.name)}</div><p class="copy">For successfully completing all published lessons of the following course on Coding Gyan.</p><div class="course">${escHtml(c.title)}</div><div class="meta">Issued on ${escHtml(c.issued_at)}</div><div class="bottom"><div class="signature">FOUNDER &amp; CEO<br><b>CODING GYAN</b></div><div class="qr"><div id="qrcode"></div><small>SCAN TO VERIFY</small></div><div class="signature">CERTIFICATE ID<br><b>${escHtml(c.certificate_code)}</b></div></div><div class="code">This is a private course completion certificate. Not a government or university-accredited qualification.</div></main><script>if(window.QRCode)new QRCode(document.getElementById('qrcode'),{text:${JSON.stringify(verifyUrl)},width:92,height:92,colorDark:'#18275b',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});</script></body></html>`);
 });
+app.get("/certificate-sample", (req,res)=>{
+ const sampleVerify = `${process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`}/verify/CG-SAMPLE-00001`;
+ res.type("html").send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sample Certificate | Coding Gyan</title><style>*{box-sizing:border-box}body{margin:0;background:#eef1f8;color:#15234b;font-family:Georgia,serif}.toolbar{padding:16px;text-align:center;font:13px Arial}.toolbar button{background:#18275b;color:#fff;border:0;border-radius:9px;padding:12px 20px;font-weight:bold;cursor:pointer}.sheet{width:min(1100px,94vw);min-height:720px;margin:20px auto;background:#fff;border:12px solid #18275b;outline:3px solid #8e73ed;outline-offset:-23px;padding:62px 70px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}.brand{font:800 18px Arial;letter-spacing:5px}.tag{font:12px Arial;letter-spacing:3px;color:#7258d8;margin-top:8px}.rule{width:75%;height:2px;background:linear-gradient(90deg,transparent,#8e73ed,transparent);margin:28px}.eyebrow,.sub{font:13px Arial;letter-spacing:5px;color:#62708e}.heading{font-size:54px;letter-spacing:5px;margin:10px 0}.student{font-size:42px;color:#18275b;border-bottom:1px solid #c7cce0;padding:0 30px 12px;min-width:55%}.copy{font:16px Arial;color:#53617b;line-height:1.7;max-width:700px;margin:20px auto}.course{font-size:28px;color:#5b49b7;font-weight:bold}.meta{font:12px Arial;color:#64718a;margin-top:20px}.bottom{display:flex;align-items:end;justify-content:space-between;width:100%;margin-top:48px;font:12px Arial;color:#53617b}.signature{border-top:1px solid #8c96ac;padding-top:8px;min-width:180px}.code{font:11px monospace;color:#65718a;margin-top:20px}.sample{font:12px Arial;color:#a33;background:#fff0f0;padding:8px 12px;border-radius:20px;margin-top:15px}@media print{body{background:#fff}.toolbar{display:none}.sheet{width:100%;height:190mm;min-height:0;margin:0;border-width:10px}@page{size:A4 landscape;margin:8mm}}@media(max-width:650px){.sheet{padding:40px 24px;min-height:600px}.heading{font-size:34px}.student{font-size:27px}.bottom{gap:14px;flex-wrap:wrap}.copy{font-size:13px}}</style></head><body><div class="toolbar"><button onclick="window.print()">Print / Save sample as PDF</button></div><main class="sheet"><div class="brand">CODING GYAN</div><div class="tag">LEARN · CODE · BUILD · GROW</div><div class="rule"></div><div class="eyebrow">CERTIFICATE</div><div class="heading">OF COMPLETION</div><div class="sub">PROUDLY PRESENTED TO</div><div class="student">Aarav Kumar</div><p class="copy">For successfully completing all published lessons of the following course on Coding Gyan.</p><div class="course">C++ &amp; DSA Masterclass</div><div class="meta">Issued on 31 December 2026</div><div class="bottom"><div class="signature">FOUNDER &amp; CEO<br><b>CODING GYAN</b></div><div class="signature">CERTIFICATE ID<br><b>CG-SAMPLE-00001</b></div></div><div class="code">This is a visual sample only. It is not an issued certificate and cannot be verified.</div><div class="sample">SAMPLE · NOT VALID FOR CREDENTIAL USE</div></main></body></html>`);
+});
+
 app.get("/verify/:code", (req,res)=>{
  const c=db.prepare(`SELECT ce.certificate_code,ce.issued_at,ce.status,u.name,c.title
  FROM certificates ce JOIN users u ON u.id=ce.user_id JOIN courses c ON c.id=ce.course_id WHERE ce.certificate_code=?`).get(String(req.params.code));
