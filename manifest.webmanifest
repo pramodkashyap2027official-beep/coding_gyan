@@ -1,0 +1,10 @@
+{
+  "name": "Coding Gyan - Learn Code Build Grow",
+  "short_name": "Coding Gyan",
+  "description": "Practical coding lessons, quizzes, projects and learning progress.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080d24",
+  "theme_color": "#080d24",
+  "icons": [{"src":"/logo.png","sizes":"any","type":"image/png","purpose":"any"}]
+}
